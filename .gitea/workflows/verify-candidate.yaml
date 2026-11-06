@@ -1,0 +1,17 @@
+name: verify-candidate
+
+# Verifies the candidate branches upstreamliner pushes when it merges an upstream
+# release into drw. It publishes the build only once this passes.
+
+on:
+  push:
+    branches:
+      - 'upstreamliner/**'
+
+concurrency:
+  group: ${{ gitea.workflow }}-${{ gitea.ref }}
+  cancel-in-progress: ${{ gitea.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    uses: drewinglis/ci-library/.gitea/workflows/terraform-provider-verify.yaml@main
