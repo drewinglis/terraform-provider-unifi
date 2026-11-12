@@ -509,6 +509,40 @@ func (r *FirewallPolicyResource) ModifyPlan(ctx context.Context, req resource.Mo
 	r.deriveEndpointMatchingTarget(ctx, "source", req, resp)
 	r.deriveEndpointMatchingTarget(ctx, "destination", req, resp)
 	r.deriveCreateAllowRespond(ctx, req, resp)
+	r.unknownIndexOnZoneChange(ctx, req, resp)
+}
+
+// unknownIndexOnZoneChange marks index unknown when an update moves the policy
+// to another zone pair. The controller numbers policies per zone pair, so the
+// moved policy gets a new index, and UseStateForUnknown alone would plan the
+// old one and fail the apply with "Provider produced inconsistent result".
+func (r *FirewallPolicyResource) unknownIndexOnZoneChange(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() {
+		return
+	}
+
+	for _, endpoint := range []string{"source", "destination"} {
+		zonePath := path.Root(endpoint).AtName("zone_id")
+
+		var stateZone, planZone types.String
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, zonePath, &stateZone)...)
+		resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, zonePath, &planZone)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+
+		if zoneChanged(stateZone, planZone) {
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("index"), types.Int64Unknown())...)
+			return
+		}
+	}
+}
+
+// zoneChanged reports whether a planned zone_id may differ from the one in
+// state. An unknown planned zone (e.g. a zone created in the same apply) counts
+// as a change.
+func zoneChanged(stateZone, planZone types.String) bool {
+	return planZone.IsUnknown() || !planZone.Equal(stateZone)
 }
 
 // deriveCreateAllowRespond keeps the create_allow_respond field consistent with
