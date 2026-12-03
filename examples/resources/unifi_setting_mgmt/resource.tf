@@ -7,4 +7,11 @@ resource "unifi_setting_mgmt" "example" {
   x_ssh_auth_password_enabled = true
   x_ssh_username = "admin"
   x_ssh_password = "secure-ssh-pass"
+
+  ssh_key {
+    name    = "admin-laptop"
+    type    = "ssh-rsa"
+    key     = "AAAAB3NzaC1yc2EAAAADAQABAAACAQC..."
+    comment = "admin@laptop"
+  }
 }

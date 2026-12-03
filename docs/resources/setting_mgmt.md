@@ -23,6 +23,13 @@ resource "unifi_setting_mgmt" "example" {
   x_ssh_auth_password_enabled = true
   x_ssh_username = "admin"
   x_ssh_password = "secure-ssh-pass"
+
+  ssh_key {
+    name    = "admin-laptop"
+    type    = "ssh-rsa"
+    key     = "AAAAB3NzaC1yc2EAAAADAQABAAACAQC..."
+    comment = "admin@laptop"
+  }
 }
 ```
 
@@ -35,6 +42,7 @@ resource "unifi_setting_mgmt" "example" {
 - `auto_upgrade` (Boolean) Enable automatic device firmware upgrades.
 - `auto_upgrade_hour` (Number) Hour of day for auto-upgrades (0-23).
 - `led_enabled` (Boolean) Enable device LEDs.
+- `ssh_key` (Block List) SSH public keys the controller pushes to devices (Device SSH Authentication). The blocks are authoritative: keys added in the UI are removed. The API can't remove every key, so at least one block is required once the controller has any. (see [below for nested schema](#nestedblock--ssh_key))
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 - `x_ssh_auth_password_enabled` (Boolean) Enable SSH password authentication.
 - `x_ssh_enabled` (Boolean) Enable SSH access to devices.
@@ -45,6 +53,25 @@ resource "unifi_setting_mgmt" "example" {
 
 - `id` (String) The ID of this resource.
 - `site_id` (String)
+
+<a id="nestedblock--ssh_key"></a>
+### Nested Schema for `ssh_key`
+
+Required:
+
+- `key` (String) Base64 key data, without the type prefix or comment.
+- `name` (String) Display name of the key.
+- `type` (String) Key type, e.g. `ssh-rsa`.
+
+Optional:
+
+- `comment` (String) Key comment, e.g. `user@host`.
+
+Read-Only:
+
+- `date` (Number) When the controller stored the key, in epoch milliseconds.
+- `fingerprint` (String) Key fingerprint, computed by the controller.
+
 
 <a id="nestedblock--timeouts"></a>
 ### Nested Schema for `timeouts`

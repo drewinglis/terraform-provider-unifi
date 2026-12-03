@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -38,7 +39,26 @@ type SettingMgmtResourceModel struct {
 	XSSHAuthPasswordEnabled types.Bool     `tfsdk:"x_ssh_auth_password_enabled"`
 	XSSHUsername            types.String   `tfsdk:"x_ssh_username"`
 	XSSHPassword            types.String   `tfsdk:"x_ssh_password"`
+	SSHKeys                 types.List     `tfsdk:"ssh_key"`
 	Timeouts                timeouts.Value `tfsdk:"timeouts"`
+}
+
+type SettingMgmtSSHKeyModel struct {
+	Name        types.String `tfsdk:"name"`
+	Type        types.String `tfsdk:"type"`
+	Key         types.String `tfsdk:"key"`
+	Comment     types.String `tfsdk:"comment"`
+	Date        types.Int64  `tfsdk:"date"`
+	Fingerprint types.String `tfsdk:"fingerprint"`
+}
+
+var settingMgmtSSHKeyAttrTypes = map[string]attr.Type{
+	"name":        types.StringType,
+	"type":        types.StringType,
+	"key":         types.StringType,
+	"comment":     types.StringType,
+	"date":        types.Int64Type,
+	"fingerprint": types.StringType,
 }
 
 func NewSettingMgmtResource() resource.Resource {
@@ -122,6 +142,39 @@ func (r *SettingMgmtResource) Schema(ctx context.Context, req resource.SchemaReq
 			},
 		},
 		Blocks: map[string]schema.Block{
+			"ssh_key": schema.ListNestedBlock{
+				Description: "SSH public keys the controller pushes to devices (Device SSH Authentication). " +
+					"The blocks are authoritative: keys added in the UI are removed. " +
+					"The API can't remove every key, so at least one block is required once the controller has any.",
+				NestedObject: schema.NestedBlockObject{
+					Attributes: map[string]schema.Attribute{
+						"name": schema.StringAttribute{
+							Description: "Display name of the key.",
+							Required:    true,
+						},
+						"type": schema.StringAttribute{
+							Description: "Key type, e.g. `ssh-rsa`.",
+							Required:    true,
+						},
+						"key": schema.StringAttribute{
+							Description: "Base64 key data, without the type prefix or comment.",
+							Required:    true,
+						},
+						"comment": schema.StringAttribute{
+							Description: "Key comment, e.g. `user@host`.",
+							Optional:    true,
+						},
+						"date": schema.Int64Attribute{
+							Description: "When the controller stored the key, in epoch milliseconds.",
+							Computed:    true,
+						},
+						"fingerprint": schema.StringAttribute{
+							Description: "Key fingerprint, computed by the controller.",
+							Computed:    true,
+						},
+					},
+				},
+			},
 			"timeouts": timeouts.Block(ctx, timeouts.Opts{
 				Create: true,
 				Read:   true,
@@ -162,12 +215,19 @@ func (r *SettingMgmtResource) Create(ctx context.Context, req resource.CreateReq
 	ctx, cancel := context.WithTimeout(ctx, createTimeout)
 	defer cancel()
 
-	setting := r.planToSDK(&plan)
+	setting := r.planToSDK(ctx, &plan, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	savedPassword := plan.XSSHPassword
 
 	updated, err := r.client.UpdateSettingMgmt(ctx, setting)
 	if err != nil {
 		handleSDKError(&resp.Diagnostics, err, "create", "management setting")
+		return
+	}
+	if len(setting.XSSHKeys) == 0 && len(updated.XSSHKeys) > 0 {
+		resp.Diagnostics.Append(cannotRemoveAllSSHKeys())
 		return
 	}
 
@@ -231,7 +291,21 @@ func (r *SettingMgmtResource) Update(ctx context.Context, req resource.UpdateReq
 	ctx, cancel := context.WithTimeout(ctx, updateTimeout)
 	defer cancel()
 
-	setting := r.planToSDK(&plan)
+	setting := r.planToSDK(ctx, &plan, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if len(setting.XSSHKeys) == 0 {
+		var priorKeys types.List
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("ssh_key"), &priorKeys)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if len(priorKeys.Elements()) > 0 {
+			resp.Diagnostics.Append(cannotRemoveAllSSHKeys())
+			return
+		}
+	}
 	if !plan.ID.IsNull() {
 		setting.ID = plan.ID.ValueString()
 	}
@@ -291,7 +365,16 @@ func (r *SettingMgmtResource) ImportState(ctx context.Context, req resource.Impo
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
-func (r *SettingMgmtResource) planToSDK(plan *SettingMgmtResourceModel) *unifi.SettingMgmt {
+func cannotRemoveAllSSHKeys() diag.Diagnostic {
+	return diag.NewErrorDiagnostic(
+		"Cannot remove every SSH key",
+		"The controller API keeps its device SSH keys when none are sent, so unifi_setting_mgmt "+
+			"cannot remove the last one. Keep at least one ssh_key block, or remove the keys in the UI.",
+	)
+}
+
+func (r *SettingMgmtResource) planToSDK(ctx context.Context, plan *SettingMgmtResourceModel, diags *diag.Diagnostics) *unifi.SettingMgmt {
+
 	s := &unifi.SettingMgmt{
 		Key:                     "mgmt",
 		AutoUpgrade:             boolPtr(plan.AutoUpgrade.ValueBool()),
@@ -310,6 +393,18 @@ func (r *SettingMgmtResource) planToSDK(plan *SettingMgmtResourceModel) *unifi.S
 	}
 	if !plan.XSSHPassword.IsNull() && !plan.XSSHPassword.IsUnknown() {
 		s.XSSHPassword = plan.XSSHPassword.ValueString()
+	}
+	if !plan.SSHKeys.IsNull() && !plan.SSHKeys.IsUnknown() {
+		var keys []SettingMgmtSSHKeyModel
+		diags.Append(plan.SSHKeys.ElementsAs(ctx, &keys, false)...)
+		for _, k := range keys {
+			s.XSSHKeys = append(s.XSSHKeys, unifi.SettingMgmtSSHKey{
+				Name:    k.Name.ValueString(),
+				Type:    k.Type.ValueString(),
+				Key:     k.Key.ValueString(),
+				Comment: k.Comment.ValueString(),
+			})
+		}
 	}
 
 	return s
@@ -332,6 +427,23 @@ func (r *SettingMgmtResource) sdkToState(setting *unifi.SettingMgmt, state *Sett
 	} else {
 		state.AutoUpgradeHour = types.Int64Null()
 	}
+
+	keyValues := make([]attr.Value, len(setting.XSSHKeys))
+	for i, k := range setting.XSSHKeys {
+		obj, d := types.ObjectValue(settingMgmtSSHKeyAttrTypes, map[string]attr.Value{
+			"name":        types.StringValue(k.Name),
+			"type":        types.StringValue(k.Type),
+			"key":         types.StringValue(k.Key),
+			"comment":     stringValueOrNull(k.Comment),
+			"date":        types.Int64Value(k.Date),
+			"fingerprint": types.StringValue(k.Fingerprint),
+		})
+		diags.Append(d...)
+		keyValues[i] = obj
+	}
+	keys, d := types.ListValue(types.ObjectType{AttrTypes: settingMgmtSSHKeyAttrTypes}, keyValues)
+	diags.Append(d...)
+	state.SSHKeys = keys
 
 	// x_ssh_password is write-only — never read from API.
 	// Callers (Create/Update) restore it from plan; Read preserves prior state.
