@@ -87,4 +87,4 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-replace github.com/resnickio/unifi-go-sdk => github.com/drewinglis/unifi-go-sdk v0.0.0-20261017004347-001adac63f6f
+replace github.com/resnickio/unifi-go-sdk => github.com/drewinglis/unifi-go-sdk v0.0.0-20261203042401-d22d4ef2d00e
