@@ -10,10 +10,12 @@ resource "unifi_setting_mgmt" "example" {
   advanced_feature_enabled = true
   wifiman_enabled = true
 
-  ssh_key {
+  ssh_keys = [
+    {
     name    = "admin-laptop"
     type    = "ssh-rsa"
     key     = "AAAAB3NzaC1yc2EAAAADAQABAAACAQC..."
     comment = "admin@laptop"
-  }
+    },
+  ]
 }

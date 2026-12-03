@@ -43,7 +43,7 @@ type SettingMgmtResourceModel struct {
 	AdvancedFeatureEnabled  types.Bool     `tfsdk:"advanced_feature_enabled"`
 	UnifiIdpEnabled         types.Bool     `tfsdk:"unifi_idp_enabled"`
 	WifimanEnabled          types.Bool     `tfsdk:"wifiman_enabled"`
-	SSHKeys                 types.List     `tfsdk:"ssh_key"`
+	SSHKeys                 types.List     `tfsdk:"ssh_keys"`
 	Timeouts                timeouts.Value `tfsdk:"timeouts"`
 }
 
@@ -168,13 +168,12 @@ func (r *SettingMgmtResource) Schema(ctx context.Context, req resource.SchemaReq
 					boolplanmodifier.UseStateForUnknown(),
 				},
 			},
-		},
-		Blocks: map[string]schema.Block{
-			"ssh_key": schema.ListNestedBlock{
+			"ssh_keys": schema.ListNestedAttribute{
 				Description: "SSH public keys the controller pushes to devices (Device SSH Authentication). " +
-					"The blocks are authoritative: keys added in the UI are removed. " +
-					"The API can't remove every key, so at least one block is required once the controller has any.",
-				NestedObject: schema.NestedBlockObject{
+					"The list is authoritative: keys added in the UI are removed. " +
+					"The API can't remove every key, so the list can't be emptied once the controller has any.",
+				Optional: true,
+				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"name": schema.StringAttribute{
 							Description: "Display name of the key.",
@@ -203,6 +202,8 @@ func (r *SettingMgmtResource) Schema(ctx context.Context, req resource.SchemaReq
 					},
 				},
 			},
+		},
+		Blocks: map[string]schema.Block{
 			"timeouts": timeouts.Block(ctx, timeouts.Opts{
 				Create: true,
 				Read:   true,
@@ -325,7 +326,7 @@ func (r *SettingMgmtResource) Update(ctx context.Context, req resource.UpdateReq
 	}
 	if len(setting.XSSHKeys) == 0 {
 		var priorKeys types.List
-		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("ssh_key"), &priorKeys)...)
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("ssh_keys"), &priorKeys)...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
@@ -397,7 +398,7 @@ func cannotRemoveAllSSHKeys() diag.Diagnostic {
 	return diag.NewErrorDiagnostic(
 		"Cannot remove every SSH key",
 		"The controller API keeps its device SSH keys when none are sent, so unifi_setting_mgmt "+
-			"cannot remove the last one. Keep at least one ssh_key block, or remove the keys in the UI.",
+			"cannot remove the last one. Keep at least one entry in ssh_keys, or remove the keys in the UI.",
 	)
 }
 
@@ -481,6 +482,7 @@ func (r *SettingMgmtResource) sdkToState(setting *unifi.SettingMgmt, state *Sett
 		state.WifimanEnabled = types.BoolNull()
 	}
 
+	keepEmpty := !state.SSHKeys.IsNull() && !state.SSHKeys.IsUnknown() && len(state.SSHKeys.Elements()) == 0
 	keyValues := make([]attr.Value, len(setting.XSSHKeys))
 	for i, k := range setting.XSSHKeys {
 		obj, d := types.ObjectValue(settingMgmtSSHKeyAttrTypes, map[string]attr.Value{
@@ -494,9 +496,13 @@ func (r *SettingMgmtResource) sdkToState(setting *unifi.SettingMgmt, state *Sett
 		diags.Append(d...)
 		keyValues[i] = obj
 	}
-	keys, d := types.ListValue(types.ObjectType{AttrTypes: settingMgmtSSHKeyAttrTypes}, keyValues)
-	diags.Append(d...)
-	state.SSHKeys = keys
+	if len(keyValues) == 0 && !keepEmpty {
+		state.SSHKeys = types.ListNull(types.ObjectType{AttrTypes: settingMgmtSSHKeyAttrTypes})
+	} else {
+		keys, d := types.ListValue(types.ObjectType{AttrTypes: settingMgmtSSHKeyAttrTypes}, keyValues)
+		diags.Append(d...)
+		state.SSHKeys = keys
+	}
 
 	// x_ssh_password is write-only — never read from API.
 	// Callers (Create/Update) restore it from plan; Read preserves prior state.
