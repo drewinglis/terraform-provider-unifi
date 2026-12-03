@@ -490,7 +490,7 @@ func (r *SettingMgmtResource) sdkToState(setting *unifi.SettingMgmt, state *Sett
 			"type":        types.StringValue(k.Type),
 			"key":         types.StringValue(k.Key),
 			"comment":     stringValueOrNull(k.Comment),
-			"date":        types.Int64Value(k.Date),
+			"date":        types.Int64Value(int64(k.Date)),
 			"fingerprint": types.StringValue(k.Fingerprint),
 		})
 		diags.Append(d...)
