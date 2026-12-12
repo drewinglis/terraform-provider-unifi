@@ -75,7 +75,7 @@ resource "unifi_user" "laptop" {
 - `name` (String) A friendly name for the client device.
 - `network_id` (String) The network ID for the fixed IP DHCP reservation.
 - `note` (String) Notes or description for the client device.
-- `noted` (Boolean) Whether the device has a note. Automatically set to true when note is provided.
+- `noted` (Boolean) Whether the device has a name or note. The controller sets it to true when either is set.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 - `use_fixed_ip` (Boolean) Enable DHCP reservation for this device. Must be true for fixed_ip to take effect.
 - `usergroup_id` (String) The user group ID for bandwidth limiting (QoS profile assignment).

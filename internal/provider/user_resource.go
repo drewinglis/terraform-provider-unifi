@@ -20,6 +20,7 @@ import (
 var (
 	_ resource.Resource                = &UserResource{}
 	_ resource.ResourceWithImportState = &UserResource{}
+	_ resource.ResourceWithModifyPlan  = &UserResource{}
 )
 
 type UserResource struct {
@@ -110,7 +111,7 @@ func (r *UserResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 				},
 			},
 			"noted": schema.BoolAttribute{
-				Description: "Whether the device has a note. Automatically set to true when note is provided.",
+				Description: "Whether the device has a name or note. The controller sets it to true when either is set.",
 				Optional:    true,
 				Computed:    true,
 				PlanModifiers: []planmodifier.Bool{
@@ -360,6 +361,36 @@ func (r *UserResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 		}
 		handleSDKError(&resp.Diagnostics, err, "delete", "user")
 		return
+	}
+}
+
+// ModifyPlan marks noted unknown when an update changes name or note and the
+// configuration leaves noted unset. The controller sets noted whenever a client
+// has a name or note, so UseStateForUnknown alone would plan the old value and
+// fail the apply with "Provider produced inconsistent result".
+func (r *UserResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() {
+		return
+	}
+
+	var configNoted types.Bool
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("noted"), &configNoted)...)
+	if resp.Diagnostics.HasError() || !configNoted.IsNull() {
+		return
+	}
+
+	for _, attr := range []string{"name", "note"} {
+		var stateValue, planValue types.String
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root(attr), &stateValue)...)
+		resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root(attr), &planValue)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+
+		if planValue.IsUnknown() || !planValue.Equal(stateValue) {
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("noted"), types.BoolUnknown())...)
+			return
+		}
 	}
 }
 
