@@ -353,7 +353,7 @@ func (r *UserResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 	ctx, cancel := context.WithTimeout(ctx, deleteTimeout)
 	defer cancel()
 
-	err := r.client.DeleteUser(ctx, state.ID.ValueString())
+	err := r.client.ForgetUser(ctx, state.MAC.ValueString())
 	if err != nil {
 		if isNotFoundError(err) {
 			return
