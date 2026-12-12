@@ -1,10 +1,19 @@
 package provider
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	tfresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/resnickio/unifi-go-sdk/pkg/unifi"
 )
 
 func TestAccUserResource_basic(t *testing.T) {
@@ -339,4 +348,76 @@ resource "unifi_user" "test" {
   noted = true
 }
 `, testAccProviderConfig, mac, name, note)
+}
+
+func TestUserResource_DeleteForgetsClient(t *testing.T) {
+	type request struct {
+		method string
+		path   string
+		body   map[string]any
+	}
+	var requests []request
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/auth/login":
+			w.WriteHeader(http.StatusOK)
+			return
+		case "/proxy/network/api/s/default/self":
+			w.Header().Set("X-Csrf-Token", "test-csrf-token")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		requests = append(requests, request{method: r.Method, path: r.URL.Path, body: body})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"meta": map[string]string{"rc": "ok"},
+			"data": []any{},
+		})
+	}))
+	defer server.Close()
+
+	ctx := context.Background()
+	config := unifi.NetworkClientConfig{BaseURL: server.URL, Username: "admin", Password: "password"}
+	sdkClient, err := unifi.NewNetworkClient(config)
+	if err != nil {
+		t.Fatalf("NewNetworkClient() error = %v", err)
+	}
+	if err := sdkClient.Login(ctx); err != nil {
+		t.Fatalf("Login() error = %v", err)
+	}
+	r := &UserResource{client: NewAutoLoginClient(sdkClient, config)}
+
+	var schemaResp tfresource.SchemaResponse
+	r.Schema(ctx, tfresource.SchemaRequest{}, &schemaResp)
+	state := tfsdk.State{
+		Schema: schemaResp.Schema,
+		Raw:    tftypes.NewValue(schemaResp.Schema.Type().TerraformType(ctx), nil),
+	}
+	diags := state.SetAttribute(ctx, path.Root("id"), "5f0000000000000000000001")
+	diags.Append(state.SetAttribute(ctx, path.Root("mac"), "2c:cf:67:2b:66:c6")...)
+	if diags.HasError() {
+		t.Fatalf("building state: %v", diags)
+	}
+
+	resp := tfresource.DeleteResponse{State: state}
+	r.Delete(ctx, tfresource.DeleteRequest{State: state}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("Delete() diagnostics: %v", resp.Diagnostics)
+	}
+
+	if len(requests) != 1 {
+		t.Fatalf("expected 1 request, got %d: %+v", len(requests), requests)
+	}
+	got := requests[0]
+	if got.method != "POST" || got.path != "/proxy/network/api/s/default/cmd/stamgr" {
+		t.Errorf("expected POST /proxy/network/api/s/default/cmd/stamgr, got %s %s", got.method, got.path)
+	}
+	if got.body["cmd"] != "forget-sta" {
+		t.Errorf("expected cmd forget-sta, got %v", got.body["cmd"])
+	}
+	macs, ok := got.body["macs"].([]any)
+	if !ok || len(macs) != 1 || macs[0] != "2c:cf:67:2b:66:c6" {
+		t.Errorf("expected macs [2c:cf:67:2b:66:c6], got %v", got.body["macs"])
+	}
 }

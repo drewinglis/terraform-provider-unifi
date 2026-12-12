@@ -953,6 +953,12 @@ func (c *AutoLoginClient) DeleteUser(ctx context.Context, id string) error {
 	})
 }
 
+func (c *AutoLoginClient) ForgetUser(ctx context.Context, mac string) error {
+	return c.withRetry(ctx, func() error {
+		return c.client.ForgetUser(ctx, mac)
+	})
+}
+
 // Device operations (extended)
 
 func (c *AutoLoginClient) GetDevice(ctx context.Context, id string) (*unifi.DeviceConfig, error) {

@@ -533,7 +533,7 @@ func sweepUsers(region string) error {
 
 	for _, user := range users {
 		if strings.HasPrefix(user.Name, testResourcePrefix) {
-			if err := client.DeleteUser(ctx, user.ID); err != nil {
+			if err := client.ForgetUser(ctx, user.MAC); err != nil {
 				return err
 			}
 		}
